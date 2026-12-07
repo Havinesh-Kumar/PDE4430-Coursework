@@ -1,0 +1,79 @@
+<?xml version="1.0"?>
+<!-- Top-level description of bay_bot: a differential-drive caging pusher.
+     All dimensions are in metres, masses in kg.
+     base_link is the midpoint of the drive axle (needed for diff-drive odometry). -->
+<robot name="bay_bot" xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- ===== Chassis ===== -->
+  <xacro:property name="base_l"   value="0.26"/>
+  <xacro:property name="base_w"   value="0.24"/>
+  <xacro:property name="base_h"   value="0.08"/>
+  <xacro:property name="base_cx"  value="-0.03"/>  <!-- box centre, behind axle -->
+  <xacro:property name="base_m"   value="3.0"/>
+
+  <!-- ===== Wheels and caster ===== -->
+  <xacro:property name="wheel_r"  value="0.05"/>
+  <xacro:property name="wheel_w"  value="0.03"/>
+  <xacro:property name="wheel_y"  value="0.14"/>   <!-- axle half-track -->
+  <xacro:property name="wheel_m"  value="0.2"/>
+
+  <xacro:property name="caster_r" value="0.03"/>
+  <xacro:property name="caster_x" value="-0.13"/>
+  <xacro:property name="caster_z" value="-0.02"/>  <!-- touches the floor -->
+  <xacro:property name="caster_m" value="0.05"/>
+
+  <!-- ===== Swing arms (hinge at the chassis front corners) ===== -->
+  <xacro:property name="arm_l"    value="0.20"/>
+  <xacro:property name="arm_t"    value="0.02"/>
+  <xacro:property name="arm_h"    value="0.12"/>
+  <xacro:property name="arm_m"    value="0.15"/>
+  <xacro:property name="arm_x"    value="${base_cx + base_l/2 + 0.012}"/>  <!-- chassis front face -->
+  <xacro:property name="arm_y"    value="0.11"/>
+  <xacro:property name="arm_z"    value="0.04"/>   <!-- plate spans 0.03-0.15 m above floor -->
+  <xacro:property name="arm_min"  value="-0.45"/>  <!-- rad, closing (pincer) -->
+  <xacro:property name="arm_max"  value="1.2"/>    <!-- rad, opening (funnel) -->
+
+  <!-- ===== Front bar ===== -->
+  <xacro:property name="bar_t"    value="0.03"/>
+  <xacro:property name="bar_w"    value="0.16"/>
+  <xacro:property name="bar_h"    value="0.07"/>
+  <xacro:property name="bar_z"    value="0.015"/>  <!-- spans 0.03-0.10 m above floor -->
+  <xacro:property name="bar_m"    value="0.2"/>
+
+  <!-- ===== Lidar (frame on scan plane, 0.17 m above floor) ===== -->
+  <xacro:property name="lidar_x"  value="-0.02"/>
+  <xacro:property name="lidar_z"  value="0.12"/>   <!-- above base_link -->
+  <xacro:property name="lidar_r"  value="0.04"/>
+  <xacro:property name="lidar_h"  value="0.08"/>   <!-- chassis top (0.04) up to the plane -->
+  <xacro:property name="lidar_m"  value="0.15"/>
+
+  <!-- ===== Camera ===== -->
+  <xacro:property name="camera_l"     value="0.02"/>
+  <xacro:property name="camera_w"     value="0.06"/>
+  <xacro:property name="camera_h"     value="0.03"/>
+  <xacro:property name="camera_z"     value="0.018"/>              <!-- above lidar_link -->
+  <xacro:property name="camera_pitch" value="${25*pi/180}"/>      <!-- tilt down 25 deg -->
+  <xacro:property name="camera_m"     value="0.05"/>
+
+  <!-- ===== Materials ===== -->
+  <material name="body_orange"><color rgba="0.95 0.5 0.1 1"/></material>
+  <material name="wheel_grey"><color rgba="0.25 0.25 0.25 1"/></material>
+  <material name="arm_blue"><color rgba="0.1 0.4 0.9 1"/></material>
+  <material name="bar_dark"><color rgba="0.15 0.15 0.15 1"/></material>
+  <material name="lidar_black"><color rgba="0.05 0.05 0.05 1"/></material>
+  <material name="camera_green"><color rgba="0.1 0.7 0.3 1"/></material>
+
+  <!-- ===== Parts ===== -->
+  <xacro:include filename="inertial_macros.xacro"/>
+  <xacro:include filename="wheel.xacro"/>
+  <xacro:include filename="base.xacro"/>
+  <xacro:include filename="arm.xacro"/>
+  <xacro:include filename="bumper.xacro"/>
+  <xacro:include filename="sensors.xacro"/>
+
+  <xacro:wheel name="left"  side="1"/>
+  <xacro:wheel name="right" side="-1"/>
+  <xacro:arm   name="left"  side="1"/>
+  <xacro:arm   name="right" side="-1"/>
+
+</robot>

@@ -1,0 +1,36 @@
+<?xml version="1.0"?>
+<!-- Swing arm macro (revolute joint about vertical z).
+     The plate extends forward from the hinge, so the link origin IS the hinge.
+     side = +1 (left) or -1 (right). The right arm's axis is negated so that
+     a POSITIVE joint angle opens both arms outward, a negative one closes them.
+     Plate spans 0.03-0.15 m above the floor: below the cylinder's tipping
+     height (~0.2 m) and below the lidar scan plane (0.17 m). -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:macro name="arm" params="name side">
+    <link name="${name}_arm">
+      <visual>
+        <origin xyz="${arm_l/2} 0 0" rpy="0 0 0"/>
+        <geometry><box size="${arm_l} ${arm_t} ${arm_h}"/></geometry>
+        <material name="arm_blue"/>
+      </visual>
+      <collision>
+        <origin xyz="${arm_l/2} 0 0" rpy="0 0 0"/>
+        <geometry><box size="${arm_l} ${arm_t} ${arm_h}"/></geometry>
+      </collision>
+      <xacro:box_inertial m="${arm_m}" x="${arm_l}" y="${arm_t}" z="${arm_h}">
+        <origin xyz="${arm_l/2} 0 0" rpy="0 0 0"/>
+      </xacro:box_inertial>
+    </link>
+
+    <joint name="${name}_arm_joint" type="revolute">
+      <parent link="base_link"/>
+      <child link="${name}_arm"/>
+      <origin xyz="${arm_x} ${side*arm_y} ${arm_z}" rpy="0 0 0"/>
+      <axis xyz="0 0 ${side}"/>
+      <limit lower="${arm_min}" upper="${arm_max}" effort="20" velocity="2.0"/>
+      <dynamics damping="0.5" friction="0.05"/>
+    </joint>
+  </xacro:macro>
+
+</robot>
