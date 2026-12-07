@@ -1,0 +1,30 @@
+# ros2_control configuration for bay_bot.
+# Loaded by the gz_ros2_control plugin inside Gazebo.
+controller_manager:
+  ros__parameters:
+    update_rate: 100
+    use_sim_time: true
+
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+
+    diff_drive_controller:
+      type: diff_drive_controller/DiffDriveController
+
+diff_drive_controller:
+  ros__parameters:
+    use_sim_time: true
+    left_wheel_names: ["left_wheel_joint"]
+    right_wheel_names: ["right_wheel_joint"]
+    wheel_separation: 0.28      # 2 x wheel_y in the xacro
+    wheel_radius: 0.05          # wheel_r in the xacro
+    odom_frame_id: odom
+    base_frame_id: base_footprint
+    enable_odom_tf: true
+    publish_rate: 50.0
+    open_loop: false
+    cmd_vel_timeout: 0.5        # stop if no command for 0.5 s
+    linear.x.max_velocity: 0.5
+    linear.x.min_velocity: -0.5
+    angular.z.max_velocity: 2.0
+    angular.z.min_velocity: -2.0
