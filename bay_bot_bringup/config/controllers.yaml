@@ -11,6 +11,9 @@ controller_manager:
     diff_drive_controller:
       type: diff_drive_controller/DiffDriveController
 
+    arm_controller:
+      type: position_controllers/JointGroupPositionController
+
 diff_drive_controller:
   ros__parameters:
     use_sim_time: true
@@ -28,3 +31,11 @@ diff_drive_controller:
     linear.x.min_velocity: -0.5
     angular.z.max_velocity: 2.0
     angular.z.min_velocity: -2.0
+
+# Both arms in one controller. Command: std_msgs/Float64MultiArray on
+# /arm_controller/commands, data = [left_angle, right_angle] in rad.
+# Positive opens the arm outward, negative closes it.
+arm_controller:
+  ros__parameters:
+    use_sim_time: true
+    joints: ["left_arm_joint", "right_arm_joint"]
