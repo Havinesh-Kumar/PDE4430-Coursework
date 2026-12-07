@@ -76,11 +76,14 @@ def generate_launch_description():
 
     jsb = spawner('joint_state_broadcaster')
     ddc = spawner('diff_drive_controller')
+    arm = spawner('arm_controller')
 
     after_spawn = RegisterEventHandler(
         OnProcessExit(target_action=spawn, on_exit=[jsb]))
+    after_ddc = RegisterEventHandler(
+        OnProcessExit(target_action=ddc, on_exit=[arm]))
     after_jsb = RegisterEventHandler(
         OnProcessExit(target_action=jsb, on_exit=[ddc]))
 
     return LaunchDescription(declared + [world, rsp, bridge, delayed_spawn,
-                                         after_spawn, after_jsb])
+                                         after_spawn, after_jsb, after_ddc])
