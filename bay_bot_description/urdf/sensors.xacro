@@ -1,0 +1,58 @@
+<?xml version="1.0"?>
+<!-- Sensors.
+     lidar_link: frame is AT the scan plane (0.17 m above floor). The housing
+       sits below the plane (from the chassis top up to the plane), so nothing
+       blocks the beams and the arms (top at 0.15 m) stay under the scan.
+     camera_link: small box on top of the lidar housing, pitched down.
+     camera_optical_link: ROS optical convention (z forward, x right, y down). -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <link name="lidar_link">
+    <visual>
+      <origin xyz="0 0 ${-lidar_h/2}" rpy="0 0 0"/>
+      <geometry><cylinder radius="${lidar_r}" length="${lidar_h}"/></geometry>
+      <material name="lidar_black"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 ${-lidar_h/2}" rpy="0 0 0"/>
+      <geometry><cylinder radius="${lidar_r}" length="${lidar_h}"/></geometry>
+    </collision>
+    <xacro:cylinder_inertial m="${lidar_m}" r="${lidar_r}" h="${lidar_h}">
+      <origin xyz="0 0 ${-lidar_h/2}" rpy="0 0 0"/>
+    </xacro:cylinder_inertial>
+  </link>
+
+  <joint name="lidar_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="lidar_link"/>
+    <origin xyz="${lidar_x} 0 ${lidar_z}" rpy="0 0 0"/>
+  </joint>
+
+  <link name="camera_link">
+    <visual>
+      <geometry><box size="${camera_l} ${camera_w} ${camera_h}"/></geometry>
+      <material name="camera_green"/>
+    </visual>
+    <collision>
+      <geometry><box size="${camera_l} ${camera_w} ${camera_h}"/></geometry>
+    </collision>
+    <xacro:box_inertial m="${camera_m}" x="${camera_l}" y="${camera_w}" z="${camera_h}">
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+    </xacro:box_inertial>
+  </link>
+
+  <joint name="camera_joint" type="fixed">
+    <parent link="lidar_link"/>
+    <child link="camera_link"/>
+    <origin xyz="0 0 ${camera_z}" rpy="0 ${camera_pitch} 0"/>
+  </joint>
+
+  <link name="camera_optical_link"/>
+
+  <joint name="camera_optical_joint" type="fixed">
+    <parent link="camera_link"/>
+    <child link="camera_optical_link"/>
+    <origin xyz="0 0 0" rpy="${-pi/2} 0 ${-pi/2}"/>
+  </joint>
+
+</robot>
