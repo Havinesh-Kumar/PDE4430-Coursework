@@ -1,0 +1,35 @@
+<?xml version="1.0"?>
+<!-- Top-level description of bay_bot: a differential-drive caging pusher.
+     All dimensions are in metres, masses in kg. -->
+<robot name="bay_bot" xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- ===== Dimensions ===== -->
+  <xacro:property name="base_l"   value="0.26"/>
+  <xacro:property name="base_w"   value="0.24"/>
+  <xacro:property name="base_h"   value="0.08"/>
+  <xacro:property name="base_cx"  value="-0.03"/>  <!-- box centre, behind axle -->
+  <xacro:property name="base_m"   value="3.0"/>
+
+  <xacro:property name="wheel_r"  value="0.05"/>
+  <xacro:property name="wheel_w"  value="0.03"/>
+  <xacro:property name="wheel_y"  value="0.14"/>   <!-- axle half-track -->
+  <xacro:property name="wheel_m"  value="0.2"/>
+
+  <xacro:property name="caster_r" value="0.03"/>
+  <xacro:property name="caster_x" value="-0.13"/>
+  <xacro:property name="caster_z" value="-0.02"/>  <!-- touches the floor -->
+  <xacro:property name="caster_m" value="0.05"/>
+
+  <!-- ===== Materials ===== -->
+  <material name="body_orange"><color rgba="0.95 0.5 0.1 1"/></material>
+  <material name="wheel_grey"><color rgba="0.25 0.25 0.25 1"/></material>
+
+  <!-- ===== Parts ===== -->
+  <xacro:include filename="inertial_macros.xacro"/>
+  <xacro:include filename="wheel.xacro"/>
+  <xacro:include filename="base.xacro"/>
+
+  <xacro:wheel name="left"  side="1"/>
+  <xacro:wheel name="right" side="-1"/>
+
+</robot>
