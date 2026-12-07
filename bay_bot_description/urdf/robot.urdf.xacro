@@ -70,6 +70,8 @@
   <xacro:include filename="arm.xacro"/>
   <xacro:include filename="bumper.xacro"/>
   <xacro:include filename="sensors.xacro"/>
+  <xacro:include filename="gazebo.xacro"/>
+  <xacro:include filename="ros2_control.xacro"/>
 
   <xacro:wheel name="left"  side="1"/>
   <xacro:wheel name="right" side="-1"/>
