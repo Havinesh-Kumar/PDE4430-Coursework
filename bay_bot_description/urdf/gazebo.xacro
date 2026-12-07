@@ -1,0 +1,58 @@
+<?xml version="1.0"?>
+<!-- Gazebo-only properties: surface friction and sensors.
+     Ignored by RViz and robot_state_publisher. -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- ===== Friction ===== -->
+  <!-- Wheels: high grip so the robot does not slip while pushing a 1 kg sphere -->
+  <gazebo reference="left_wheel"><mu1>1.0</mu1><mu2>1.0</mu2></gazebo>
+  <gazebo reference="right_wheel"><mu1>1.0</mu1><mu2>1.0</mu2></gazebo>
+  <!-- Caster: near-zero friction so it slides in any direction -->
+  <gazebo reference="caster"><mu1>0.01</mu1><mu2>0.01</mu2></gazebo>
+  <!-- Arms and front bar: moderate friction against objects -->
+  <gazebo reference="left_arm"><mu1>0.5</mu1><mu2>0.5</mu2></gazebo>
+  <gazebo reference="right_arm"><mu1>0.5</mu1><mu2>0.5</mu2></gazebo>
+  <gazebo reference="front_bar"><mu1>0.3</mu1><mu2>0.3</mu2></gazebo>
+
+  <!-- ===== 2D lidar (scan plane 0.17 m above floor) ===== -->
+  <gazebo reference="lidar_link">
+    <sensor name="lidar" type="gpu_lidar">
+      <pose>0 0 0 0 0 0</pose>
+      <topic>scan</topic>
+      <gz_frame_id>lidar_link</gz_frame_id>
+      <update_rate>10</update_rate>
+      <always_on>true</always_on>
+      <visualize>false</visualize>
+      <lidar>
+        <scan>
+          <horizontal>
+            <samples>720</samples>
+            <resolution>1</resolution>
+            <min_angle>-3.14159</min_angle>
+            <max_angle>3.14159</max_angle>
+          </horizontal>
+        </scan>
+        <range><min>0.12</min><max>10.0</max><resolution>0.01</resolution></range>
+        <noise><type>gaussian</type><mean>0.0</mean><stddev>0.01</stddev></noise>
+      </lidar>
+    </sensor>
+  </gazebo>
+
+  <!-- ===== Camera (looks along camera_link +x; image is stamped with the
+       optical frame so TF treats it correctly) ===== -->
+  <gazebo reference="camera_link">
+    <sensor name="camera" type="camera">
+      <pose>0 0 0 0 0 0</pose>
+      <topic>camera/image_raw</topic>
+      <gz_frame_id>camera_optical_link</gz_frame_id>
+      <update_rate>15</update_rate>
+      <always_on>true</always_on>
+      <camera>
+        <horizontal_fov>1.2</horizontal_fov>
+        <image><width>640</width><height>480</height><format>R8G8B8</format></image>
+        <clip><near>0.05</near><far>10.0</far></clip>
+      </camera>
+    </sensor>
+  </gazebo>
+
+</robot>
