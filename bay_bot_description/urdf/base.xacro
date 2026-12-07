@@ -1,0 +1,52 @@
+<?xml version="1.0"?>
+<!-- Chassis (cuboid) and rear caster.
+     base_link is at the MIDPOINT OF THE DRIVE AXLE (required for correct
+     diff-drive odometry). The box is shifted back by base_cx so the front
+     is free for the arms. -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- Root frame on the floor below the axle -->
+  <link name="base_footprint"/>
+
+  <joint name="base_footprint_joint" type="fixed">
+    <parent link="base_footprint"/>
+    <child link="base_link"/>
+    <origin xyz="0 0 ${wheel_r}" rpy="0 0 0"/>
+  </joint>
+
+  <link name="base_link">
+    <visual>
+      <origin xyz="${base_cx} 0 0" rpy="0 0 0"/>
+      <geometry><box size="${base_l} ${base_w} ${base_h}"/></geometry>
+      <material name="body_orange"/>
+    </visual>
+    <collision>
+      <origin xyz="${base_cx} 0 0" rpy="0 0 0"/>
+      <geometry><box size="${base_l} ${base_w} ${base_h}"/></geometry>
+    </collision>
+    <xacro:box_inertial m="${base_m}" x="${base_l}" y="${base_w}" z="${base_h}">
+      <origin xyz="${base_cx} 0 0" rpy="0 0 0"/>
+    </xacro:box_inertial>
+  </link>
+
+  <!-- Rear caster: a frictionless sphere that holds the back up -->
+  <link name="caster">
+    <visual>
+      <geometry><sphere radius="${caster_r}"/></geometry>
+      <material name="wheel_grey"/>
+    </visual>
+    <collision>
+      <geometry><sphere radius="${caster_r}"/></geometry>
+    </collision>
+    <xacro:sphere_inertial m="${caster_m}" r="${caster_r}">
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+    </xacro:sphere_inertial>
+  </link>
+
+  <joint name="caster_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="caster"/>
+    <origin xyz="${caster_x} 0 ${caster_z}" rpy="0 0 0"/>
+  </joint>
+
+</robot>
