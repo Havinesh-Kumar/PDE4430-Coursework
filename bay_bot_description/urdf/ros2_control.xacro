@@ -1,6 +1,7 @@
 <?xml version="1.0"?>
 <!-- ros2_control hardware interface for Gazebo (gz_ros2_control).
-     Wheels take velocity commands (rad/s) and report position and velocity.
+     Wheels: velocity commands (rad/s).
+     Arms:   position commands (rad), limited to the joint limits in robot.urdf.xacro.
      controllers_file is passed in by the launch file so this package does not
      depend on the bringup package. -->
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
@@ -18,12 +19,30 @@
     </joint>
   </xacro:macro>
 
+  <xacro:macro name="arm_interface" params="name">
+    <joint name="${name}_arm_joint">
+      <command_interface name="position">
+        <param name="min">${arm_min}</param>
+        <param name="max">${arm_max}</param>
+      </command_interface>
+      <state_interface name="position">
+        <param name="initial_value">0.0</param>
+      </state_interface>
+      <state_interface name="velocity"/>
+    </joint>
+  </xacro:macro>
+
   <ros2_control name="GazeboSystem" type="system">
     <hardware>
       <plugin>gz_ros2_control/GazeboSimSystem</plugin>
+      <!-- Gain of the simulator's position loop: target speed = gain x error.
+           The default (0.1) makes the arms take about 10 s to move. -->
+      <param name="position_proportional_gain">3.0</param>
     </hardware>
     <xacro:wheel_interface name="left"/>
     <xacro:wheel_interface name="right"/>
+    <xacro:arm_interface name="left"/>
+    <xacro:arm_interface name="right"/>
   </ros2_control>
 
   <!-- Loads the controller manager inside Gazebo -->
