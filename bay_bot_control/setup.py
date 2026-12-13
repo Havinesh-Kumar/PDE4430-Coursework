@@ -26,6 +26,7 @@ setup(
         'console_scripts': [
             'bay_teleop = bay_bot_control.bay_teleop:main',
             'bay_autonomy = bay_bot_control.bay_autonomy:main',
+            'cmd_vel_relay = bay_bot_control.cmd_vel_relay:main',
         ],
     },
 )
