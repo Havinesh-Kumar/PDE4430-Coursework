@@ -35,3 +35,18 @@ Detector (`object_detector`) checked live against known world geometry from the 
 Limitations to document: bearing comes from the camera and is reliable; range comes from the lidar ray at that bearing
 and can be too short when another obstacle is in the line of sight. Autonomy must re-detect while approaching and
 reposition when an object is occluded.
+
+## 13 Dec (afternoon) - semi-autonomous search and approach (bay_autonomy)
+
+Command: `ros2 topic pub --once /autonomy/command std_msgs/msg/String "{data: 'approach <name>'}"`
+
+| Target | Search time | Approach time | Result |
+|---|---|---|---|
+| small_sphere | 0.4 s (already visible) | 18.5 s | ARRIVED at hand-over distance, sphere undisturbed |
+| large_sphere | 11.7 s (turned to find it) | 31.3 s | ARRIVED at hand-over distance, sphere undisturbed |
+
+Unit-tested only (not yet run live): give-up after 40 s when the target is hidden, abort with BLOCKED when
+something is within 0.35 m in front, stop on stale lidar data, re-search when the target is lost.
+
+Known limitation: the approach steers straight at the target and does not plan around pillars; a pillar in the way
+triggers the BLOCKED stop instead of a detour.
