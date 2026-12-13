@@ -12,7 +12,7 @@
       <visual>
         <origin xyz="${arm_l/2} 0 0" rpy="0 0 0"/>
         <geometry><box size="${arm_l} ${arm_t} ${arm_h}"/></geometry>
-        <material name="arm_blue"/>
+        <material name="arm_magenta"/>
       </visual>
       <collision>
         <origin xyz="${arm_l/2} 0 0" rpy="0 0 0"/>
