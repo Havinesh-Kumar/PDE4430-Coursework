@@ -22,3 +22,16 @@ TODO: repeat as clean timed runs and record corrections or repositioning moves p
   /controller_manager, so the controller spawners died and the robot did not move.
   Fixed in scripts/run_sim.sh (kills stale processes first).
 - TODO: timed runs with correction counts for each object.
+
+## 13 Dec (afternoon) - perception validation
+
+Detector (`object_detector`) checked live against known world geometry from the start pad:
+
+- yellow_strip: bearing about 0.0 rad, range null (camera only, lidar cannot see the strip) - OK
+- small_sphere: bearing +0.25 rad, range 2.44 m (expected about 2.5 m) - OK
+- cylinder: bearing -0.43 rad (matches geometry), range 4.04 m (expected about 5.7 m) - lidar ray hit a nearer pillar
+- large_sphere: not detected from the start pad because a grey pillar sits on the line of sight - camera occlusion
+
+Limitations to document: bearing comes from the camera and is reliable; range comes from the lidar ray at that bearing
+and can be too short when another obstacle is in the line of sight. Autonomy must re-detect while approaching and
+reposition when an object is occluded.
