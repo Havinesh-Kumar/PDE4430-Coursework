@@ -25,6 +25,7 @@ setup(
     entry_points={
         'console_scripts': [
             'bay_teleop = bay_bot_control.bay_teleop:main',
+            'bay_autonomy = bay_bot_control.bay_autonomy:main',
         ],
     },
 )
