@@ -18,7 +18,7 @@
     <visual>
       <origin xyz="${base_cx} 0 0" rpy="0 0 0"/>
       <geometry><box size="${base_l} ${base_w} ${base_h}"/></geometry>
-      <material name="body_orange"/>
+      <material name="body_purple"/>
     </visual>
     <collision>
       <origin xyz="${base_cx} 0 0" rpy="0 0 0"/>

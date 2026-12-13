@@ -56,9 +56,9 @@
   <xacro:property name="camera_m"     value="0.05"/>
 
   <!-- ===== Materials ===== -->
-  <material name="body_orange"><color rgba="0.95 0.5 0.1 1"/></material>
+  <material name="body_purple"><color rgba="0.45 0.1 0.65 1"/></material>
   <material name="wheel_grey"><color rgba="0.25 0.25 0.25 1"/></material>
-  <material name="arm_blue"><color rgba="0.1 0.4 0.9 1"/></material>
+  <material name="arm_magenta"><color rgba="0.8 0.1 0.7 1"/></material>
   <material name="bar_dark"><color rgba="0.15 0.15 0.15 1"/></material>
   <material name="lidar_black"><color rgba="0.05 0.05 0.05 1"/></material>
   <material name="camera_green"><color rgba="0.1 0.7 0.3 1"/></material>
