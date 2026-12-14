@@ -77,28 +77,36 @@ class Bay:
                 and y - r >= self.open_y - margin
                 and y + r <= self.open_y + self.inner_d + margin)
 
-    def through_opening(self, pose, est, r, short=0.35, depth=0.5):
-        """Extend a sighting whose range fell short along its bearing into the bay.
+    def through_opening(self, pose, est, r, short=0.45):
+        """Return where a ball is taken to be when its range fell short at the mouth.
 
         The lidar range to a ball behind the low walls can land on a wall end,
         which puts the ball at the opening. The bearing is still good: if the
-        line of sight runs through the opening clear of the wall ends, the ball
-        is behind it. Return the point `depth` metres inside the opening on that
-        line, or None if the sighting is not of that kind.
+        line of sight runs through the opening between the wall ends, the ball
+        is behind it, so the first point on that line where it would lie wholly
+        inside the bay is returned. Seen from an angle that line can leave the
+        bay again; the estimate itself is then clamped to the bay's width. In
+        both cases the point is only a starting guess (the ball is pushed to the
+        back wall next). Return None when the estimate is not at the mouth.
         """
-        dy = est[1] - pose[1]
-        if dy <= 0.1 or est[1] - r < self.open_y - short:
+        if est[1] - r < self.open_y - short or abs(est[0] - self.cx) > self.inner_w / 2 - r + 0.15:
             return None
         half = self.inner_w / 2 - r + 0.05
+        dy = est[1] - pose[1]
+        back = self.open_y + self.inner_d
+        if dy > 0.1:
+            def x_at(y):
+                return pose[0] + (est[0] - pose[0]) * (y - pose[1]) / dy
 
-        def x_at(y):
-            return pose[0] + (est[0] - pose[0]) * (y - pose[1]) / dy
-
-        y_in = self.open_y + depth
-        if (abs(x_at(self.open_y) - self.cx) > self.inner_w / 2 - 0.05
-                or abs(x_at(y_in) - self.cx) > half):
-            return None
-        return (x_at(y_in), y_in)
+            if abs(x_at(self.open_y) - self.cx) <= self.inner_w / 2 - 0.05:
+                y = self.strip_inner_y + r + 0.05
+                while y + r <= back + 1e-6:
+                    if abs(x_at(y) - self.cx) <= half:
+                        return (x_at(y), y)
+                    y += 0.1
+        limit = max(0.0, self.inner_w / 2 - r)
+        return (self.cx + max(-limit, min(limit, est[0] - self.cx)),
+                max(est[1], self.strip_inner_y + r + 0.05))
 
     def near_mouth(self, x, y):
         """Return True in the box in front of the opening where bay walls are expected."""

@@ -208,6 +208,9 @@ class DeliverBehaviour:
             # the object is already in the bay: not holding it is a shortfall, not a failure
             return self._done(obs, '%s; could not hold it against the back wall (%s)'
                               % (self._delivered_text, reason))
+        if self.state == 'CHECK':
+            reason += ' [seen from (%.2f, %.2f, yaw %.2f) at (%.2f, %.2f)]' % (
+                tuple(obs.pose) + tuple(self._obj))
         self.state, self.reason = 'FAILED', reason
         return Action(cmd=(0.0, 0.0), cancel_nav=True, arms=ARMS_FOLDED,
                       text='FAILED: ' + reason)

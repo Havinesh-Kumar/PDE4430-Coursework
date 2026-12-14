@@ -370,8 +370,11 @@ def test_sighting_through_the_opening_is_taken_into_the_bay():
     pose = (-0.2, 0.2, math.pi / 2)
     pt = bay.through_opening(pose, (-0.17, 1.64), 0.30)
     assert pt is not None and pt[1] > 1.9 and abs(pt[0]) < 0.25
+    # seen from the east, at an angle: the line of sight leaves the bay, the estimate is clamped
+    pt = bay.through_opening((1.03, 0.80, 2.5), (0.12, 1.63), 0.30)
+    assert pt is not None and abs(pt[0]) <= 0.25 and bay.in_bay(pt[0], pt[1], 0.30)
     assert bay.through_opening(pose, (-0.17, 1.20), 0.30) is None      # clearly outside
-    assert bay.through_opening((1.5, 0.2, 1.5), (1.0, 1.64), 0.30) is None   # not via the opening
+    assert bay.through_opening(pose, (1.0, 1.64), 0.30) is None        # beside the bay
 
 
 class WallEndWorld(FakeWorld):
