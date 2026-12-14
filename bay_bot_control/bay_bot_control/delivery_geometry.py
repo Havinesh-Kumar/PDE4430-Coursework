@@ -77,6 +77,29 @@ class Bay:
                 and y - r >= self.open_y - margin
                 and y + r <= self.open_y + self.inner_d + margin)
 
+    def through_opening(self, pose, est, r, short=0.35, depth=0.5):
+        """Extend a sighting whose range fell short along its bearing into the bay.
+
+        The lidar range to a ball behind the low walls can land on a wall end,
+        which puts the ball at the opening. The bearing is still good: if the
+        line of sight runs through the opening clear of the wall ends, the ball
+        is behind it. Return the point `depth` metres inside the opening on that
+        line, or None if the sighting is not of that kind.
+        """
+        dy = est[1] - pose[1]
+        if dy <= 0.1 or est[1] - r < self.open_y - short:
+            return None
+        half = self.inner_w / 2 - r + 0.05
+
+        def x_at(y):
+            return pose[0] + (est[0] - pose[0]) * (y - pose[1]) / dy
+
+        y_in = self.open_y + depth
+        if (abs(x_at(self.open_y) - self.cx) > self.inner_w / 2 - 0.05
+                or abs(x_at(y_in) - self.cx) > half):
+            return None
+        return (x_at(y_in), y_in)
+
     def near_mouth(self, x, y):
         """Return True in the box in front of the opening where bay walls are expected."""
         return (abs(x - self.cx) <= self.inner_w / 2 + 0.5

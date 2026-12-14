@@ -579,6 +579,16 @@ class DeliverBehaviour:
             r = self.spec['radius']
             if self.bay.in_bay(self._obj[0], self._obj[1], r):
                 return self._delivered(obs, 'delivered: in the bay at (%.2f, %.2f)' % self._obj)
+            deeper = None
+            if self.spec['rolls'] and self.p.secure_rolling and self._leg is not None \
+                    and self._leg.final:
+                deeper = self.bay.through_opening(obs.pose, self._obj, r)
+            if deeper is not None:
+                # the range landed on a wall end, the bearing runs through the opening
+                self._obj = deeper
+                return self._delivered(
+                    obs, 'delivered: seen through the opening (range fell short), '
+                    'taken as (%.2f, %.2f)' % self._obj)
             if self._leg is not None and self._leg.final and self.bay.probably_in_bay(
                     self._obj[0], self._obj[1], r):
                 return self._delivered(

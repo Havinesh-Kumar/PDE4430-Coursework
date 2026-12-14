@@ -362,3 +362,37 @@ def test_without_securing_the_ball_drifts_out_again():
     for _ in range(60000):
         world.tick()
     assert not Bay().in_bay(world.obj[0], world.obj[1], 0.10)
+
+
+def test_sighting_through_the_opening_is_taken_into_the_bay():
+    """A range that fell short on a wall end still has a good bearing through the opening."""
+    bay = Bay()
+    pose = (-0.2, 0.2, math.pi / 2)
+    pt = bay.through_opening(pose, (-0.17, 1.64), 0.30)
+    assert pt is not None and pt[1] > 1.9 and abs(pt[0]) < 0.25
+    assert bay.through_opening(pose, (-0.17, 1.20), 0.30) is None      # clearly outside
+    assert bay.through_opening((1.5, 0.2, 1.5), (1.0, 1.64), 0.30) is None   # not via the opening
+
+
+class WallEndWorld(FakeWorld):
+    """The lidar range to a ball in the bay lands on the opening line, as with a wall end."""
+
+    def observe(self):
+        obs = super().observe()
+        r = self.spec['radius']
+        if self.obj[1] - r > 1.65 and abs(self.obj[0]) < 0.6 and self.pose[1] < 1.4:
+            for i, d in enumerate(obs.detections):
+                dy = self.obj[1] - self.pose[1]
+                dist = math.hypot(self.obj[0] - self.pose[0], dy)
+                short = dist * (1.6 - self.pose[1]) / dy      # where the ray crosses y=1.6
+                obs.detections[i] = Detection(d.name, d.bearing, short - r)
+        return obs
+
+
+@pytest.mark.skipif(not os.path.exists(MAP), reason='static map not found')
+@pytest.mark.parametrize('name', ['large_sphere', 'small_sphere'])
+def test_short_range_in_the_check_does_not_fail_the_delivery(name):
+    beh, world, log = run(name, world=WallEndWorld(name))
+    print(name, beh.state, beh.reason, 't=%.0f' % world.t, world.obj)
+    assert beh.state == 'DONE', (beh.reason, log[-5:])
+    assert Bay().in_bay(world.obj[0], world.obj[1], OBJECTS[name]['radius'])
