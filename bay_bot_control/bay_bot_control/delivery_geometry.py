@@ -65,14 +65,15 @@ class Bay:
                 and y - r >= self.strip_inner_y - 1e-3
                 and y + r <= self.open_y + self.inner_d + 1e-3)
 
-    def probably_in_bay(self, x, y, r, margin=0.25):
-        """Return True if an estimated position is within `margin` of being in the bay.
+    def probably_in_bay(self, x, y, r, margin=0.25, margin_x=0.05):
+        """Return True if an estimated position is close enough to the bay to accept.
 
-        Camera and lidar estimates of an object behind the low bay walls are
-        less accurate than ones in open floor, so the final check allows a
-        small tolerance.
+        Estimates of an object behind the low bay walls are poor in depth (the
+        lidar range can land on a wall), so y gets a generous `margin`. Sideways
+        the bearing is good, and an object on the foot of a side wall is NOT in
+        the bay, so x only gets the small `margin_x`.
         """
-        return (abs(x - self.cx) <= self.inner_w / 2 - r + margin
+        return (abs(x - self.cx) <= self.inner_w / 2 - r + margin_x
                 and y - r >= self.open_y - margin
                 and y + r <= self.open_y + self.inner_d + margin)
 
@@ -148,6 +149,23 @@ class ClearanceMap:
         return best
 
 
+def corner_gap(obj, aim, bay):
+    """Return the smallest distance from the push path obj -> aim to a bay wall end.
+
+    An object whose centre passes closer than its radius to a wall end hits it
+    and is thrown sideways. A rolling object is never seen again after that.
+    """
+    ax, ay = aim[0] - obj[0], aim[1] - obj[1]
+    length2 = ax * ax + ay * ay
+    best = 1e3
+    for sign in (-1.0, 1.0):
+        cx, cy = bay.cx + sign * bay.inner_w / 2, bay.open_y
+        t = 0.0 if length2 < 1e-9 else ((cx - obj[0]) * ax + (cy - obj[1]) * ay) / length2
+        t = max(0.0, min(1.0, t))
+        best = min(best, math.hypot(obj[0] + ax * t - cx, obj[1] + ay * t - cy))
+    return best
+
+
 @dataclass
 class PlanParams:
     """Tunable numbers of the push planner."""
@@ -159,7 +177,7 @@ class PlanParams:
     # (stage_clear, margin) pairs tried in turn if the defaults above give no valid line
     relax: tuple = ((0.35, 0.05), (0.30, 0.05), (0.30, 0.02))
     max_entry_angle: float = 1.1    # rad: steepest approach to the bay opening
-    entry_slack: float = 0.12       # allowed glancing contact with the opening corners
+    corner_margin: float = 0.04     # object edge to the end of a bay wall, beyond its radius
     aim_offsets: tuple = (0.0, -0.12, 0.12, -0.25, 0.25, -0.32, 0.32)
     via_depths: tuple = (1.4, 1.1, 0.8)   # via points this far south of the opening
 
@@ -238,14 +256,21 @@ def _plan_leg(obj, radius, rolls, bay, cmap, p):
                     note.append('no room to stage behind the object')
                     continue
                 theta = abs(math.atan2(ux, uy))
-                if abs(dx) > bay.inner_w / 2 - radius / math.cos(theta) + p.entry_slack:
-                    note.append('too oblique to enter the bay')
+                if corner_gap(obj, aim, bay) < radius + p.corner_margin:
+                    note.append('would clip the end of a bay wall')
                     continue
                 clear = line_clear((stage[0], stage[1]), aim)
                 if clear < need:
                     note.append('line passes %.2f m from an obstacle' % clear)
                     continue
-                key = (round(theta, 2), -clear)       # squarest entry first
+                slack = min(corner_gap(obj, aim, bay) - radius, 0.12)
+                if rolls:
+                    # most room at the wall ends first, then the squarest entry
+                    key = (-round(slack, 2), round(theta, 2), -clear)
+                else:
+                    # an object that stops where it is pushed is aimed at the middle of
+                    # the opening: localisation error then cannot put it on a bay wall
+                    key = (round(abs(dx), 2), round(theta, 2), -clear)
                 if best is None or key < best_key:
                     best, best_key = Leg(stage, aim, True, clear), key
             if best:
@@ -279,3 +304,29 @@ def _plan_leg(obj, radius, rolls, bay, cmap, p):
     else:
         note.append('rolling object needs one straight line')
     return Plan(None, '; '.join(sorted(set(note))))
+
+
+def plan_secure(obj, radius, bay, cmap, p=None):
+    """Plan the push that holds a delivered rolling object against the back wall.
+
+    Nothing on the floor slows a rolling object down, so one that was released
+    while moving keeps wandering inside the bay and rolls out again after a few
+    minutes. Pushed straight into the back wall it is held there, and let go
+    of at rest. The push line runs from outside the opening, through the
+    object, to the back wall.
+    """
+    p = p or PlanParams()
+    back_y = bay.open_y + bay.inner_d
+    limit = max(0.0, bay.inner_w / 2 - radius - 0.05)
+    aim = (bay.cx + max(-limit, min(limit, obj[0] - bay.cx)), back_y)
+    for gap in p.stage_gaps + (1.2, 1.5):           # further back if the ball is at the wall
+        stage = staging_pose(obj, aim, radius + gap)
+        if stage[1] > bay.open_y - 0.3 + 1e-6:
+            continue                                # the robot must start outside the bay
+        if not _stage_ok(cmap, stage, p):
+            continue
+        clear = cmap.segment_clearance((stage[0], stage[1]), (stage[0], bay.open_y - 0.1),
+                                       ignore=bay.near_mouth)
+        if clear >= p.robot_half + p.margin:
+            return Plan(Leg(stage, aim, True, clear))
+    return Plan(None, 'no room to stage in front of the bay')
