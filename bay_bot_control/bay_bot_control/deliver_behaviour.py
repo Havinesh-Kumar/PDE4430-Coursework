@@ -53,6 +53,9 @@ class Params:
     locate_samples: int = 8
     locate_timeout: float = 6.0
     nav_timeout: float = 90.0
+    plan_shifts: Tuple[float, ...] = (0.07, 0.14)   # estimate error tried when no line
+    stage_tol: float = 0.15            # close enough to the staging point: stop Nav2 and
+    stage_accept: float = 0.40         # align ourselves (after a timeout, accept this close)
     max_stage_tries: int = 2
     align_tol: float = 0.04            # rad
     align_gain: float = 1.2
@@ -289,15 +292,36 @@ class DeliverBehaviour:
                       text='approach finished, locating again')
 
     def _plan(self):
-        return plan_leg(self._obj, self.spec['radius'], self.spec['rolls'],
-                        self.bay, self.cmap, self.pp)
+        """Plan from the object estimate, which is only good to about 0.15 m.
+
+        If the estimate itself gives no line (a pillar is nearly in the way, so
+        a few centimetres decide it), nearby positions are tried before giving
+        up. REFINE measures again from close range and fails properly if the
+        object really is somewhere that has no line.
+        """
+        def plan_at(x, y):
+            return plan_leg((x, y), self.spec['radius'], self.spec['rolls'],
+                            self.bay, self.cmap, self.pp)
+        plan = plan_at(*self._obj)
+        if plan.leg is not None or plan.note == 'already in the bay':
+            return plan
+        for shift in self.p.plan_shifts:
+            for k in range(8):
+                ang = k * math.pi / 4
+                alt = plan_at(self._obj[0] + shift * math.cos(ang),
+                              self._obj[1] + shift * math.sin(ang))
+                if alt.leg is not None:
+                    alt.note = 'object position shifted %.2f m to find a line' % shift
+                    return alt
+        return plan
 
     def _to_stage(self, obs, count_leg=True, plan=None):
         plan = plan or self._plan()
         if plan.leg is None:
             if plan.note == 'already in the bay':
                 return self._done(obs, 'already in the bay')
-            return self._fail(obs, 'no push line: ' + plan.note)
+            return self._fail(obs, 'no push line for the object at (%.2f, %.2f): %s'
+                              % (self._obj + (plan.note,)))
         self._leg = plan.leg
         if count_leg:
             self._legs += 1
@@ -307,8 +331,10 @@ class DeliverBehaviour:
         self._nav_sent = True
         return Action(cmd=(0.0, 0.0), goal=self._leg.stage, arms=self._arms(ARMS_FOLDED),
                       text='object at (%.2f, %.2f); staging at (%.2f, %.2f), '
-                           'push line clearance %.2f m' % (
-                               self._obj + self._leg.stage[:2] + (self._leg.clearance,)))
+                           'push line clearance %.2f m%s' % (
+                               self._obj + self._leg.stage[:2] + (self._leg.clearance,
+                                                                  '; ' + plan.note
+                                                                  if plan.note else '')))
 
     def _relocate(self, obs, why):
         """Look for the object again because it is not where the plan said."""
@@ -323,14 +349,20 @@ class DeliverBehaviour:
 
     def _do_stage(self, obs):
         t = self._elapsed(obs)
-        if obs.nav == 'active' and t < self.p.nav_timeout:
+        dist = math.hypot(obs.pose[0] - self._leg.stage[0], obs.pose[1] - self._leg.stage[1])
+        # Nav2 can keep fussing over the final heading in a tight spot and never report
+        # success; being at the right place is enough, ALIGN does the turning.
+        arrived = obs.nav == 'succeeded' or (t > 2.0 and dist < self.p.stage_tol) or (
+            t >= self.p.nav_timeout and dist < self.p.stage_accept)
+        if not arrived and obs.nav == 'active' and t < self.p.nav_timeout:
             return Action(text='navigating to staging pose')
-        if obs.nav == 'succeeded':
+        if arrived:
             if self.p.stop_after == 'stage':
                 return self._done(obs, 'at the staging pose')
             self.state = 'ALIGN'
             self._enter_time = obs.now
-            return Action(cmd=(0.0, 0.0), text='at staging pose, aligning')
+            return Action(cmd=(0.0, 0.0), cancel_nav=(obs.nav == 'active'),
+                          text='at staging pose (%.2f m off), aligning' % dist)
         self._stage_tries += 1
         if self._stage_tries > self.p.max_stage_tries:
             return self._fail(obs, 'could not reach the staging pose')

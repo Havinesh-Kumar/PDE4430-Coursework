@@ -37,8 +37,9 @@ def ray_hit(x, y, ang, circles, limit=10.0):
 class FakeWorld:
     """Kinematic robot, one movable object, static pillars, instant nav."""
 
-    def __init__(self, name, bias=0.0, hide_in_bay=False):
+    def __init__(self, name, bias=0.0, hide_in_bay=False, nav_never_succeeds=False):
         self.name = name
+        self.nav_never_succeeds = nav_never_succeeds   # Nav2 arrives but keeps 'active'
         self.bias = bias                  # bearing error when the object is far (rad)
         self.hide_in_bay = hide_in_bay    # the camera cannot see over the bay walls
         self.spec = OBJECTS[name]
@@ -88,7 +89,8 @@ class FakeWorld:
         if self.nav == 'active' and self.t >= self.nav_done:
             g = self.nav_goal
             self.pose = [g[0] + 0.08, g[1] - 0.06, g[2] + 0.1]    # imperfect arrival
-            self.nav = 'succeeded'
+            if not self.nav_never_succeeds:
+                self.nav = 'succeeded'
         lin, ang = self.cmd
         ang += 0.004 if lin > 0 else 0.0           # wheel asymmetry: drifts left
         self.pose[2] = wrap(self.pose[2] + ang * dt)
@@ -231,3 +233,21 @@ def test_object_hidden_in_bay_needs_a_full_look_round():
     print(beh.state, beh.reason)
     assert beh.state == 'DONE' and 'unverified' in beh.reason
     assert any('all round' in t for t in log)
+
+
+@pytest.mark.skipif(not os.path.exists(MAP), reason='static map not found')
+@pytest.mark.parametrize('name', ['large_sphere', 'small_sphere', 'cylinder'])
+def test_arriving_without_nav2_success_is_enough(name):
+    beh, world, log = run(name, world=FakeWorld(name, nav_never_succeeds=True))
+    print(name, beh.state, beh.reason)
+    assert beh.state == 'DONE', (beh.reason, log[-5:])
+    assert any('at staging pose' in t for t in log)
+
+
+@pytest.mark.skipif(not os.path.exists(MAP), reason='static map not found')
+def test_estimate_error_does_not_decide_whether_a_line_exists():
+    beh = DeliverBehaviour(ClearanceMap.from_yaml(MAP), Bay(), Params())
+    beh.start('small_sphere')
+    beh._obj = (-2.17, -1.63)                 # the estimate seen in a real run
+    plan = beh._plan()
+    assert plan.leg is not None and 'shifted' in plan.note
