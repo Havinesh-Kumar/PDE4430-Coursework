@@ -6,7 +6,8 @@ import pytest
 
 from bay_bot_control.deliver_behaviour import (
     Action, DeliverBehaviour, Detection, OBJECTS, Observation, Params)
-from bay_bot_control.delivery_geometry import Bay, ClearanceMap, wrap
+from bay_bot_control.delivery_geometry import (
+    Bay, ClearanceMap, corner_gap, plan_leg, wrap)
 
 HERE = os.path.dirname(__file__)
 MAP = os.path.join(HERE, '..', '..', 'bay_bot_bringup', 'maps',
@@ -37,8 +38,10 @@ def ray_hit(x, y, ang, circles, limit=10.0):
 class FakeWorld:
     """Kinematic robot, one movable object, static pillars, instant nav."""
 
-    def __init__(self, name, bias=0.0, hide_in_bay=False, nav_never_succeeds=False):
+    def __init__(self, name, bias=0.0, hide_in_bay=False, nav_never_succeeds=False,
+                 slip=False):
         self.name = name
+        self.slip = slip                  # wheels spin on against a pinned object
         self.nav_never_succeeds = nav_never_succeeds   # Nav2 arrives but keeps 'active'
         self.bias = bias                  # bearing error when the object is far (rad)
         self.hide_in_bay = hide_in_bay    # the camera cannot see over the bay walls
@@ -92,6 +95,14 @@ class FakeWorld:
             if not self.nav_never_succeeds:
                 self.nav = 'succeeded'
         lin, ang = self.cmd
+        r = self.spec['radius']
+        dx0, dy0 = self.obj[0] - self.pose[0], self.obj[1] - self.pose[1]
+        along0 = dx0 * math.cos(self.pose[2]) + dy0 * math.sin(self.pose[2])
+        lat0 = -dx0 * math.sin(self.pose[2]) + dy0 * math.cos(self.pose[2])
+        touching = 0 < along0 <= REACH + r + 0.02 and abs(lat0) < 0.35
+        if (self.spec['rolls'] and not self.slip and abs(self.obj[0]) < 0.6 and touching
+                and self.obj[1] + r >= 2.8 - 1e-6 and lin > 0 and self.pose[1] < self.obj[1]):
+            lin = 0.0                             # object against the back wall: robot stalls
         ang += 0.004 if lin > 0 else 0.0           # wheel asymmetry: drifts left
         self.pose[2] = wrap(self.pose[2] + ang * dt)
         self.pose[0] += lin * math.cos(self.pose[2]) * dt
@@ -107,6 +118,9 @@ class FakeWorld:
             self.obj[0] = self.pose[0] + hx * along - hy * lat
             self.obj[1] = self.pose[1] + hy * along + hx * lat
             self.vel = [lin * hx, lin * hy]
+            if self.spec['rolls'] and abs(self.obj[0]) < 0.6 and self.obj[1] + r > 2.8:
+                self.obj[1] = 2.8 - r             # pinned against the back wall
+                self.vel = [0.0, 0.0]
         elif self.spec['rolls']:
             self.obj[0] += self.vel[0] * dt
             self.obj[1] += self.vel[1] * dt
@@ -114,10 +128,10 @@ class FakeWorld:
                 lim = 0.5 - r
                 if abs(self.obj[0]) > lim:
                     self.obj[0] = math.copysign(lim, self.obj[0])
-                    self.vel[0] *= -0.5
+                    self.vel[0] *= -0.05          # almost no bounce, but not zero
                 if self.obj[1] + r > 2.8:
                     self.obj[1] = 2.8 - r
-                    self.vel = [0.0, 0.0]
+                    self.vel[1] *= -0.05          # almost no bounce, but not zero
         else:
             self.vel = [0.0, 0.0]
 
@@ -251,3 +265,100 @@ def test_estimate_error_does_not_decide_whether_a_line_exists():
     beh._obj = (-2.17, -1.63)                 # the estimate seen in a real run
     plan = beh._plan()
     assert plan.leg is not None and 'shifted' in plan.note
+
+
+def test_object_on_the_foot_of_a_bay_wall_is_not_accepted_as_delivered():
+    # real run: a cylinder left on the west wall's foot was estimated at (-0.46, 1.92)
+    assert not Bay().probably_in_bay(-0.46, 1.92, 0.10)
+    assert Bay().probably_in_bay(-0.38, 1.92, 0.10)
+
+
+@pytest.mark.skipif(not os.path.exists(MAP), reason='static map not found')
+def test_object_that_stops_when_pushed_is_aimed_at_the_middle_of_the_opening():
+    beh = DeliverBehaviour(ClearanceMap.from_yaml(MAP), Bay(), Params())
+    beh.start('cylinder')
+    beh._obj = (-0.44, 1.10)                  # where a real run left it after the first push
+    plan = beh._plan()
+    assert plan.leg is not None and abs(plan.leg.aim[0]) < 1e-6, plan.note
+
+
+@pytest.mark.skipif(not os.path.exists(MAP), reason='static map not found')
+@pytest.mark.parametrize('name', ['large_sphere', 'small_sphere'])
+def test_push_line_of_a_rolling_object_clears_the_ends_of_the_bay_walls(name):
+    """A large sphere aimed at the middle from the east clips the wall end and is thrown off."""
+    cmap = ClearanceMap.from_yaml(MAP)
+    radius = OBJECTS[name]['radius']
+    plan = plan_leg(START[name], radius, True, Bay(), cmap)
+    assert plan.leg is not None, plan.note
+    assert corner_gap(START[name], plan.leg.aim, Bay()) >= radius + 0.04
+
+
+def _sighting(name, pose, target, radius):
+    """Detection of an object whose centre is at `target`, seen from `pose`."""
+    dx, dy = target[0] - pose[0], target[1] - pose[1]
+    return Detection(name, wrap(math.atan2(dy, dx) - pose[2]), math.hypot(dx, dy) - radius)
+
+
+@pytest.mark.skipif(not os.path.exists(MAP), reason='static map not found')
+def test_sighting_whose_range_lands_inside_a_pillar_is_ignored():
+    """Real runs: a cylinder and a small sphere were placed on the pillar at (-1.2, -0.8)."""
+    beh = DeliverBehaviour(ClearanceMap.from_yaml(MAP), Bay(), Params())
+    beh.start('small_sphere')
+    pose = (0.0, -2.4, math.pi / 2)
+    on_pillar = _sighting('small_sphere', pose, (-1.09, -0.93), 0.10)
+    free = _sighting('small_sphere', pose, (-2.2, -1.5), 0.10)
+    assert beh._seen(Observation(0.0, pose, [on_pillar], 3.0), vetted=True) is None
+    assert beh._seen(Observation(0.0, pose, [free], 3.0), vetted=True) is free
+    assert beh._seen(Observation(0.0, pose, [on_pillar], 3.0)) is on_pillar   # CHECK etc.
+
+
+class GhostWorld(FakeWorld):
+    """For the first `until` seconds every range lands on the pillar at (-1.2, -0.8)."""
+
+    def __init__(self, name, until=40.0):
+        super().__init__(name)
+        self.until = until
+
+    def observe(self):
+        obs = super().observe()
+        if self.t < self.until:
+            ghost = _sighting(self.name, self.pose, (-1.09, -0.93), self.spec['radius'])
+            obs.detections[:] = [ghost]
+        return obs
+
+
+@pytest.mark.skipif(not os.path.exists(MAP), reason='static map not found')
+@pytest.mark.parametrize('name', ['small_sphere', 'cylinder'])
+def test_bad_ranges_are_waited_out_not_acted_on(name):
+    beh, world, log = run(name, world=GhostWorld(name))
+    print(name, beh.state, beh.reason, 't=%.0f' % world.t)
+    assert beh.state == 'DONE', (beh.reason, log[-5:])
+    assert any('ignored' in t for t in log)
+
+
+@pytest.mark.skipif(not os.path.exists(MAP), reason='static map not found')
+@pytest.mark.parametrize('slip', [False, True])
+@pytest.mark.parametrize('name', ['large_sphere', 'small_sphere'])
+def test_rolling_object_is_still_in_the_bay_ten_minutes_later(name, slip):
+    """Nothing slows a rolling object down, so it has to be held and let go of at rest."""
+    beh, world, log = run(name, world=FakeWorld(name, slip=slip))
+    assert beh.state == 'DONE', (beh.reason, log[-5:])
+    assert 'held against the back wall' in beh.reason, beh.reason
+    world.cmd = (0.0, 0.0)
+    for _ in range(6000):
+        world.tick()
+    print(name, 'slip' if slip else 'stall', world.obj, world.vel)
+    assert Bay().in_bay(world.obj[0], world.obj[1], OBJECTS[name]['radius'])
+    assert math.hypot(*world.vel) < 1e-6
+
+
+@pytest.mark.skipif(not os.path.exists(MAP), reason='static map not found')
+def test_without_securing_the_ball_drifts_out_again():
+    """The behaviour this feature exists for, shown on the fake world."""
+    beh, world, log = run('small_sphere', params=Params(secure_rolling=False),
+                          world=FakeWorld('small_sphere'))
+    assert beh.state == 'DONE'
+    world.cmd = (0.0, 0.0)
+    for _ in range(60000):
+        world.tick()
+    assert not Bay().in_bay(world.obj[0], world.obj[1], 0.10)

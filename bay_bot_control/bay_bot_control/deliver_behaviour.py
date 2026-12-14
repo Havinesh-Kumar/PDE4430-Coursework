@@ -21,7 +21,7 @@ import statistics
 from typing import List, Optional, Tuple
 
 from bay_bot_control.delivery_geometry import (
-    Bay, ClearanceMap, object_position, plan_leg, PlanParams, wrap)
+    Bay, ClearanceMap, object_position, plan_leg, plan_secure, PlanParams, wrap)
 
 # Per-object facts: radius (m), rolls when pushed, arm angles (rad) used while
 # driving up and while pushing. Radii match the world package.
@@ -54,6 +54,10 @@ class Params:
     locate_timeout: float = 6.0
     nav_timeout: float = 90.0
     plan_shifts: Tuple[float, ...] = (0.07, 0.14)   # estimate error tried when no line
+    sighting_margin: float = 0.15      # a sighting this close to a solid obstacle: bad range
+    secure_rolling: bool = True        # hold a delivered rolling object against the back wall
+    pin_reach: float = 0.25            # smallest robot-centre to object-edge gap when pinned
+    stall_time: float = 2.0            # not advancing for this long while pressing: pinned
     stage_tol: float = 0.15            # close enough to the staging point: stop Nav2 and
     stage_accept: float = 0.40         # align ourselves (after a timeout, accept this close)
     max_stage_tries: int = 2
@@ -186,6 +190,11 @@ class DeliverBehaviour:
         self._verifies = 0
         self._travel_limit = 0.0
         self._contact = False
+        self._rejected = 0               # sightings ignored because the range was bad
+        self._securing = False           # pushing a delivered ball against the back wall
+        self._secured = False
+        self._delivered_text = ''
+        self._stall = None               # (position, time) when the robot last moved
 
     def _go(self, state, obs, text=''):
         self.state = state
@@ -195,6 +204,10 @@ class DeliverBehaviour:
         return Action(cmd=(0.0, 0.0), text=text or state)
 
     def _fail(self, obs, reason):
+        if self._securing:
+            # the object is already in the bay: not holding it is a shortfall, not a failure
+            return self._done(obs, '%s; could not hold it against the back wall (%s)'
+                              % (self._delivered_text, reason))
         self.state, self.reason = 'FAILED', reason
         return Action(cmd=(0.0, 0.0), cancel_nav=True, arms=ARMS_FOLDED,
                       text='FAILED: ' + reason)
@@ -204,10 +217,25 @@ class DeliverBehaviour:
             self._enter_time = obs.now
         return obs.now - self._enter_time
 
-    def _seen(self, obs):
+    def _seen(self, obs, vetted=False):
+        """Return the detection of the target, or None.
+
+        With vetted=True a sighting is ignored when the position it implies is
+        inside, or hard against, something the static map says is solid. The
+        bearing of a sighting is good but its range can be the lidar return of
+        a pillar standing in front of the object, which puts the object inside
+        the pillar. Such a sighting is skipped, so the robot keeps searching
+        and gets a clean view from somewhere else.
+        """
         for d in obs.detections:
-            if d.name == self.target:
-                return d
+            if d.name != self.target:
+                continue
+            if vetted and self.cmap is not None:
+                x, y = object_position(obs.pose, d.bearing, d.range_m, self.spec['radius'])
+                if self.cmap.clearance(x, y) < self.spec['radius'] + self.p.sighting_margin:
+                    self._rejected += 1
+                    continue
+            return d
         return None
 
     def _arms(self, value):
@@ -220,7 +248,7 @@ class DeliverBehaviour:
     # -- states ---------------------------------------------------------
     def _do_search(self, obs):
         t = self._elapsed(obs)
-        det = self._seen(obs)
+        det = self._seen(obs, vetted=True)
         if det is not None:
             self._samples = []
             self._enter_time = obs.now
@@ -236,7 +264,8 @@ class DeliverBehaviour:
             return Action(cmd=(0.0, 0.0), text='tour waypoint done')
         if t < self.p.search_timeout:
             return Action(cmd=(0.0, self.p.search_turn), arms=self._arms(ARMS_FOLDED),
-                          text='searching')
+                          text='searching' + (' (a sighting was ignored: its range lands on an '
+                                              'obstacle)' if self._rejected else ''))
         if self._tour_i >= len(self.p.tour):
             return self._fail(obs, '%s not found' % self.target)
         goal = self.p.tour[self._tour_i]
@@ -245,7 +274,7 @@ class DeliverBehaviour:
         return Action(cmd=(0.0, 0.0), goal=goal, text='no sighting, touring')
 
     def _do_locate(self, obs):
-        det = self._seen(obs)
+        det = self._seen(obs, vetted=True)
         t = self._elapsed(obs)
         if det is not None:
             self._samples.append(object_position(
@@ -299,6 +328,9 @@ class DeliverBehaviour:
         up. REFINE measures again from close range and fails properly if the
         object really is somewhere that has no line.
         """
+        if self._securing:
+            return plan_secure(self._obj, self.spec['radius'], self.bay, self.cmap, self.pp)
+
         def plan_at(x, y):
             return plan_leg((x, y), self.spec['radius'], self.spec['rolls'],
                             self.bay, self.cmap, self.pp)
@@ -427,6 +459,7 @@ class DeliverBehaviour:
                + (self._obj[1] - obs.pose[1]) * self._push_dir[1])
         self._travel_limit = max(gap, 0.5) + self.p.travel_margin
         self._contact = False
+        self._stall = None
         self.state = 'PUSH'
         self._enter_time = obs.now
         return Action(cmd=(0.0, 0.0), arms=self._arms(self.spec['arms_approach']),
@@ -450,6 +483,10 @@ class DeliverBehaviour:
         to_aim = ((aim[0] - obs.pose[0]) * self._push_dir[0]
                   + (aim[1] - obs.pose[1]) * self._push_dir[1])
         end_dist = self.spec['end_dist'] if self._leg.final else self.p.push_end_dist
+        if self._securing:
+            # robot centre this far from the back wall: ball held against it. The real
+            # reach is not known exactly, so go on until it has been reached for certain
+            end_dist = 2 * self.spec['radius'] + self.p.pin_reach
         if abs(lateral) > self.p.max_lateral:
             return self._fail(obs, 'pushed off the line (%.2f m)' % lateral)
         if t > self.p.push_timeout:
@@ -460,9 +497,10 @@ class DeliverBehaviour:
                      + (obs.pose[1] - self._push_origin[1]) * self._push_dir[1])
         if not self._contact and (to_aim <= end_dist or travelled > self._travel_limit):
             return self._relocate(obs, 'reached the end of the line without touching it')
-        if to_aim <= end_dist:
+        if to_aim <= end_dist or self._pinned(obs):
             self.state = 'SETTLE'
             self._enter_time = obs.now
+            self._securing = False
             return Action(cmd=(0.0, 0.0), text='push finished, waiting for the object to settle')
         arms = None
         if not self._contact and obs.front_min <= self.p.contact_gap:
@@ -474,6 +512,38 @@ class DeliverBehaviour:
                           text='closing on the object, front %.2f m' % obs.front_min)
         return Action(cmd=(self.p.push_speed, steer), arms=arms,
                       text='pushing, %.2f m to aim, lateral %.2f' % (to_aim, lateral))
+
+    def _pinned(self, obs):
+        """True when the robot is pressing a ball against the back wall and not advancing."""
+        if not (self._securing and self._contact):
+            return False
+        here = (obs.pose[0], obs.pose[1])
+        if self._stall is None or math.hypot(here[0] - self._stall[0][0],
+                                             here[1] - self._stall[0][1]) > 0.03:
+            self._stall = (here, obs.now)
+            return False
+        return obs.now - self._stall[1] >= self.p.stall_time
+
+    def _delivered(self, obs, text):
+        """Report a delivery; a rolling object is first held against the back wall."""
+        if self.spec['rolls'] and self.p.secure_rolling and not self._secured:
+            plan = plan_secure(self._obj, self.spec['radius'], self.bay, self.cmap, self.pp)
+            if plan.leg is None:
+                return self._done(obs, '%s; not held against the back wall (%s)'
+                                  % (text, plan.note))
+            self._secured = True
+            self._securing = True
+            self._delivered_text = text
+            self._refines = 0
+            self._relocs = 0
+            self._stall = None
+            act = self._to_stage(obs, count_leg=False, plan=plan)
+            act.text = '%s; holding it against the back wall, staging at (%.2f, %.2f)' % (
+                text, self._leg.stage[0], self._leg.stage[1])
+            return act
+        if self._secured:
+            text += ', held against the back wall'
+        return self._done(obs, text)
 
     def _do_settle(self, obs):
         if self._elapsed(obs) >= self.p.settle_time:
@@ -508,10 +578,10 @@ class DeliverBehaviour:
             self._obj = (statistics.median(xs), statistics.median(ys))
             r = self.spec['radius']
             if self.bay.in_bay(self._obj[0], self._obj[1], r):
-                return self._done(obs, 'delivered: in the bay at (%.2f, %.2f)' % self._obj)
+                return self._delivered(obs, 'delivered: in the bay at (%.2f, %.2f)' % self._obj)
             if self._leg is not None and self._leg.final and self.bay.probably_in_bay(
                     self._obj[0], self._obj[1], r):
-                return self._done(
+                return self._delivered(
                     obs, 'delivered: estimated at (%.2f, %.2f), within the check tolerance'
                     % self._obj)
             if self._legs >= self.p.max_legs:
