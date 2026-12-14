@@ -1,0 +1,233 @@
+"""Whole-delivery tests of DeliverBehaviour against a small fake world."""
+import math
+import os
+
+import pytest
+
+from bay_bot_control.deliver_behaviour import (
+    Action, DeliverBehaviour, Detection, OBJECTS, Observation, Params)
+from bay_bot_control.delivery_geometry import Bay, ClearanceMap, wrap
+
+HERE = os.path.dirname(__file__)
+MAP = os.path.join(HERE, '..', '..', 'bay_bot_bringup', 'maps',
+                   'assessment_bay_static.yaml')
+PILLARS = [(-1.5, 1.2, .15), (1, -1.5, .25), (1.8, 1, .1), (-1.2, -.8, .175),
+           (-2.6, .6, .2), (-2.8, -2.5, .125), (2.5, -2, .225), (-.5, -3.2, .15),
+           (3, 1.5, .175)]
+START = {'large_sphere': (2.2, 0.0), 'small_sphere': (-2.2, -1.5),
+         'cylinder': (-2.5, 2.5)}
+REACH = 0.50      # robot centre to the front of the arms when closed on an object
+
+
+def ray_hit(x, y, ang, circles, limit=10.0):
+    """Distance along a ray to the nearest circle, or limit."""
+    best = limit
+    dx, dy = math.cos(ang), math.sin(ang)
+    for cx, cy, r in circles:
+        fx, fy = cx - x, cy - y
+        t = fx * dx + fy * dy
+        if t <= 0:
+            continue
+        d2 = fx * fx + fy * fy - t * t
+        if d2 <= r * r:
+            best = min(best, t - math.sqrt(r * r - d2))
+    return best
+
+
+class FakeWorld:
+    """Kinematic robot, one movable object, static pillars, instant nav."""
+
+    def __init__(self, name, bias=0.0, hide_in_bay=False):
+        self.name = name
+        self.bias = bias                  # bearing error when the object is far (rad)
+        self.hide_in_bay = hide_in_bay    # the camera cannot see over the bay walls
+        self.spec = OBJECTS[name]
+        self.pose = [0.0, -2.6, math.pi / 2]
+        self.obj = list(START[name])
+        self.vel = [0.0, 0.0]
+        self.t = 0.0
+        self.nav = 'idle'
+        self.nav_goal = None
+        self.nav_done = 0.0
+        self.arms = 0.0
+        self.cmd = (0.0, 0.0)
+
+    def observe(self):
+        r = self.spec['radius']
+        dx, dy = self.obj[0] - self.pose[0], self.obj[1] - self.pose[1]
+        dist = math.hypot(dx, dy)
+        bearing = wrap(math.atan2(dy, dx) - self.pose[2])
+        dets = []
+        blocked = ray_hit(self.pose[0], self.pose[1], math.atan2(dy, dx), PILLARS) < dist - r
+        if dist > 2.5:
+            bearing += self.bias
+        hidden = self.hide_in_bay and self.obj[1] > 1.65 and abs(self.obj[0]) < 0.6
+        if abs(bearing) < 0.55 and not blocked and dist < 7 and not hidden:
+            dets.append(Detection(self.name, bearing, dist - r))
+        front = ray_hit(self.pose[0], self.pose[1], self.pose[2],
+                        PILLARS + [(self.obj[0], self.obj[1], r)]) - 0.25
+        return Observation(self.t, tuple(self.pose), dets, max(front, 0.0), True, self.nav)
+
+    def apply(self, act: Action):
+        if act.arms is not None:
+            self.arms = act.arms
+        if act.cancel_nav:
+            self.nav = 'idle'
+        if act.goal is not None:
+            self.nav = 'active'
+            self.nav_goal = act.goal
+            d = math.hypot(act.goal[0] - self.pose[0], act.goal[1] - self.pose[1])
+            self.nav_done = self.t + d / 0.2 + 1.0
+        if act.cmd is not None and self.nav != 'active':
+            self.cmd = act.cmd
+        elif self.nav == 'active':
+            self.cmd = (0.0, 0.0)
+
+    def tick(self, dt=0.1):
+        self.t += dt
+        if self.nav == 'active' and self.t >= self.nav_done:
+            g = self.nav_goal
+            self.pose = [g[0] + 0.08, g[1] - 0.06, g[2] + 0.1]    # imperfect arrival
+            self.nav = 'succeeded'
+        lin, ang = self.cmd
+        ang += 0.004 if lin > 0 else 0.0           # wheel asymmetry: drifts left
+        self.pose[2] = wrap(self.pose[2] + ang * dt)
+        self.pose[0] += lin * math.cos(self.pose[2]) * dt
+        self.pose[1] += lin * math.sin(self.pose[2]) * dt
+        # contact: a flat pusher of half-width 0.35 sitting REACH in front of the robot
+        r = self.spec['radius']
+        hx, hy = math.cos(self.pose[2]), math.sin(self.pose[2])
+        dx, dy = self.obj[0] - self.pose[0], self.obj[1] - self.pose[1]
+        along = dx * hx + dy * hy
+        lat = -dx * hy + dy * hx
+        if 0 < along < REACH + r and abs(lat) < 0.35 and lin > 0:
+            along = REACH + r
+            self.obj[0] = self.pose[0] + hx * along - hy * lat
+            self.obj[1] = self.pose[1] + hy * along + hx * lat
+            self.vel = [lin * hx, lin * hy]
+        elif self.spec['rolls']:
+            self.obj[0] += self.vel[0] * dt
+            self.obj[1] += self.vel[1] * dt
+            if self.obj[1] - r > 1.6 and abs(self.obj[0]) < 0.6:   # in the bay
+                lim = 0.5 - r
+                if abs(self.obj[0]) > lim:
+                    self.obj[0] = math.copysign(lim, self.obj[0])
+                    self.vel[0] *= -0.5
+                if self.obj[1] + r > 2.8:
+                    self.obj[1] = 2.8 - r
+                    self.vel = [0.0, 0.0]
+        else:
+            self.vel = [0.0, 0.0]
+
+
+def run(name, limit=900.0, params=None, world=None, hook=None):
+    """Run one delivery. hook(beh, world) is called every tick to stage mishaps."""
+    cmap = ClearanceMap.from_yaml(MAP)
+    beh = DeliverBehaviour(cmap, Bay(), params or Params())
+    world = world or FakeWorld(name)
+    beh.start(name)
+    log = []
+    while beh.active and world.t < limit:
+        if hook:
+            hook(beh, world)
+        act = beh.step(world.observe())
+        world.apply(act)
+        world.tick()
+        if act.text and (not log or log[-1] != act.text):
+            log.append(act.text)
+    return beh, world, log
+
+
+@pytest.mark.skipif(not os.path.exists(MAP), reason='static map not found')
+@pytest.mark.parametrize('name', ['large_sphere', 'small_sphere', 'cylinder'])
+def test_full_delivery(name):
+    beh, world, log = run(name)
+    print(name, beh.state, beh.reason, 't=%.0f' % world.t, world.obj)
+    assert beh.state == 'DONE', (beh.reason, log[-5:])
+    assert Bay().in_bay(world.obj[0], world.obj[1], OBJECTS[name]['radius'])
+
+
+@pytest.mark.skipif(not os.path.exists(MAP), reason='static map not found')
+def test_missing_object_fails_cleanly():
+    cmap = ClearanceMap.from_yaml(MAP)
+    beh = DeliverBehaviour(cmap, Bay(), Params(search_timeout=3.0))
+    world = FakeWorld('large_sphere')
+    world.obj = [-30.0, -30.0]                # never visible
+    beh.start('large_sphere')
+    while beh.active and world.t < 300:
+        world.apply(beh.step(world.observe()))
+        world.tick()
+    assert beh.state == 'FAILED' and 'not found' in beh.reason
+
+
+def test_unknown_object_name():
+    beh = DeliverBehaviour(None)
+    beh.start('banana')
+    assert beh.state == 'FAILED'
+
+
+@pytest.mark.skipif(not os.path.exists(MAP), reason='static map not found')
+@pytest.mark.parametrize('name', ['large_sphere', 'small_sphere', 'cylinder'])
+def test_far_estimate_error_is_corrected_by_refine(name):
+    beh, world, log = run(name, world=FakeWorld(name, bias=0.07))
+    print(name, beh.state, beh.reason, [t for t in log if 'refined' in t])
+    assert beh.state == 'DONE', (beh.reason, log[-5:])
+    assert Bay().in_bay(world.obj[0], world.obj[1], OBJECTS[name]['radius'])
+
+
+@pytest.mark.skipif(not os.path.exists(MAP), reason='static map not found')
+def test_object_moved_while_navigating_is_found_again():
+    name = 'large_sphere'
+    state = {'moved': False}
+
+    def hook(beh, world):
+        if beh.state == 'STAGE' and not state['moved']:
+            state['moved'] = True
+            world.obj = [2.4, -0.3]            # something nudged it
+
+    beh, world, log = run(name, hook=hook)
+    print(beh.state, beh.reason, log[-6:])
+    assert beh.state == 'DONE', (beh.reason, log[-5:])
+
+
+@pytest.mark.skipif(not os.path.exists(MAP), reason='static map not found')
+def test_push_without_contact_goes_back_to_looking():
+    name = 'small_sphere'
+    state = {'moved': False}
+
+    def hook(beh, world):
+        # the ball vanishes sideways just as the push starts
+        if beh.state == 'PUSH' and not state['moved']:
+            state['moved'] = True
+            yaw = world.pose[2]               # 0.7 m to the left of the line
+            world.obj = [world.obj[0] - 0.7 * math.sin(yaw), world.obj[1] + 0.7 * math.cos(yaw)]
+
+    beh, world, log = run(name, hook=hook)
+    print(beh.state, beh.reason, log[-6:])
+    assert any('looking for it again' in t for t in log), log
+    assert beh.state == 'DONE', (beh.reason, log[-5:])
+
+
+@pytest.mark.skipif(not os.path.exists(MAP), reason='static map not found')
+def test_object_far_from_the_bay_is_not_reported_delivered():
+    name = 'large_sphere'
+    state = {'moved': False}
+
+    def hook(beh, world):
+        if beh.state == 'CHECK' and not state['moved']:
+            state['moved'] = True
+            world.obj = [-3.6, 3.6]           # it rolled into the corner
+            world.vel = [0.0, 0.0]
+
+    beh, world, log = run(name, hook=hook)
+    print(beh.state, beh.reason)
+    assert beh.state == 'FAILED', (beh.state, beh.reason)
+
+
+@pytest.mark.skipif(not os.path.exists(MAP), reason='static map not found')
+def test_object_hidden_in_bay_needs_a_full_look_round():
+    name = 'small_sphere'
+    beh, world, log = run(name, world=FakeWorld(name, hide_in_bay=True))
+    print(beh.state, beh.reason)
+    assert beh.state == 'DONE' and 'unverified' in beh.reason
+    assert any('all round' in t for t in log)
