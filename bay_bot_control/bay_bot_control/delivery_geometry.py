@@ -4,7 +4,7 @@ Everything is in the map frame, which equals the world frame (x east, y north).
 The planner works on the static map only: walls, bay and pillars. Movable
 objects are not in that map.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 import os
 from typing import Optional
@@ -154,8 +154,10 @@ class PlanParams:
 
     robot_half: float = 0.25        # half the robot width
     margin: float = 0.05            # extra clearance wanted on each side
-    stage_gaps: tuple = (0.9, 0.7, 0.55)  # gaps tried, preferred first
-    stage_clear: float = 0.30       # free space needed around the staging pose
+    stage_gaps: tuple = (0.9, 0.7, 0.55, 0.45)  # gaps tried, preferred first
+    stage_clear: float = 0.40       # free space round the staging pose (turning circle 0.35)
+    # (stage_clear, margin) pairs tried in turn if the defaults above give no valid line
+    relax: tuple = ((0.35, 0.05), (0.30, 0.05), (0.30, 0.02))
     max_entry_angle: float = 1.1    # rad: steepest approach to the bay opening
     entry_slack: float = 0.12       # allowed glancing contact with the opening corners
     aim_offsets: tuple = (0.0, -0.12, 0.12, -0.25, 0.25, -0.32, 0.32)
@@ -185,13 +187,29 @@ def _stage_ok(cmap, stage, p):
 
 
 def plan_leg(obj, radius, rolls, bay, cmap, p=None):
+    """Plan the next straight push, preferring roomy staging poses and lines.
+
+    The planner first insists on the full stage_clear and margin. Only if that
+    gives no valid line does it relax them step by step (p.relax), so a tight
+    spot beside a pillar is used only when nothing roomier works.
+    """
+    p = p or PlanParams()
+    plan = None
+    for clear, margin in [(p.stage_clear, p.margin)] + list(p.relax):
+        plan = _plan_leg(obj, radius, rolls, bay, cmap,
+                         replace(p, stage_clear=clear, margin=margin))
+        if plan.leg is not None:
+            break
+    return plan
+
+
+def _plan_leg(obj, radius, rolls, bay, cmap, p):
     """Plan the next straight push for an object centred at obj.
 
     Direct to the bay opening if the line is clear. Objects that stop when the
     robot stops (rolls=False) may use one via point on the bay axis; rolling
     objects need a single direct line because they cannot be re-captured.
     """
-    p = p or PlanParams()
     need = p.robot_half + p.margin
     best = None
     best_key = None
