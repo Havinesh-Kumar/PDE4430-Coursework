@@ -7,7 +7,8 @@ this file connects them to ROS and uses Nav2 to drive to the staging pose.
 Subscribes:
     /perception/detections   std_msgs/String   JSON from object_detector
     /scan                    sensor_msgs/LaserScan
-    /delivery/command        std_msgs/String   "deliver <name>" or "stop"
+    /delivery/command        std_msgs/String   "deliver <name>", "deliver <name> <name> ...",
+                                               "deliver all" or "stop"
     tf                       map -> base_footprint (from Nav2 / AMCL)
 Publishes:
     /diff_drive_controller/cmd_vel  geometry_msgs/TwistStamped  (only when Nav2 is idle)
@@ -40,6 +41,7 @@ from bay_bot_control.deliver_behaviour import (
     DeliverBehaviour, Detection, OBJECTS, Observation, Params)
 from bay_bot_control.delivery_geometry import (
     Bay, ClearanceMap, yaw_from_quaternion)
+from bay_bot_control.delivery_queue import DeliverQueue, parse_command
 
 SCALAR_PARAMS = [f for f in dataclasses.fields(Params) if f.name != 'tour']
 
@@ -61,11 +63,13 @@ class BayDeliver(Node):
         self.declare_parameter('det_timeout', 0.5)
         self.declare_parameter('scan_timeout', 0.5)
         self.declare_parameter('rate_hz', 20.0)
+        self.declare_parameter('sequence', 'large_sphere,cylinder,small_sphere')
 
         self.cmap = ClearanceMap.from_yaml(self.get_parameter('map_yaml').value)
         self.beh = DeliverBehaviour(self.cmap, Bay(), self.read_params())
         self.last_state = self.beh.state
         self.last_text = ''
+        self.queue = DeliverQueue()       # objects waiting behind the current one
 
         self.dets = []            # latest detections: (time, Detection)
         self.front_min = math.inf
@@ -206,23 +210,34 @@ class BayDeliver(Node):
         self.scan_time = self.now()
 
     def on_command(self, msg):
-        """Handle "deliver <name>" and "stop"."""
-        words = msg.data.split()
-        if words and words[0] == 'stop':
+        """Handle "stop", "deliver <name> [<name> ...]" and "deliver all"."""
+        sequence = self.get_parameter('sequence').value.split(',')
+        cmd = parse_command(msg.data, OBJECTS, sequence)
+        if cmd is None:
+            self.get_logger().warn(
+                "bad command '%s' (use: deliver %s | deliver <name> <name> ... | "
+                'deliver all | stop)' % (msg.data, ' | '.join(OBJECTS)))
+        elif cmd[0] == 'stop':
+            self.queue.clear()
             self.cancel_goal()
             self.beh.stop()
             self.send_velocity(0.0, 0.0)
             self.get_logger().info('stop requested')
-        elif len(words) == 2 and words[0] == 'deliver' and words[1] in OBJECTS:
-            self.cancel_goal()
-            self.beh.p = self.read_params()
-            self.beh.start(words[1])
-            self.send_arms(0.0)
-            self.get_logger().info('deliver %s: searching' % words[1])
         else:
-            self.get_logger().warn(
-                "bad command '%s' (use: deliver %s | stop)"
-                % (msg.data, ' | '.join(OBJECTS)))
+            self.cancel_goal()
+            self.queue.start(cmd[1])
+            self.start_next()
+
+    def start_next(self):
+        """Start the next queued object. Return False when there is none."""
+        name = self.queue.next_name()
+        if name is None:
+            return False
+        self.beh.p = self.read_params()
+        self.beh.start(name)
+        self.send_arms(0.0)
+        self.get_logger().info('deliver %s: searching' % name)
+        return True
 
     # --------------------------------------------------------------- loop
     def tick(self):
@@ -258,6 +273,10 @@ class BayDeliver(Node):
             self.get_logger().info('%s -> %s %s' % (
                 self.last_state, self.beh.state, self.beh.reason))
             self.last_state = self.beh.state
+        if not self.beh.active:          # this object is finished: go on to the next one
+            self.queue.record(self.beh.target, self.beh.state, self.beh.reason)
+            if not self.start_next() and len(self.queue.results) > 1:
+                self.get_logger().info('sequence finished: ' + self.queue.summary())
 
     def slow_tick(self):
         """1 Hz: publish status and keep the arms where they were put."""
@@ -265,6 +284,8 @@ class BayDeliver(Node):
             self.beh.state, self.beh.target, self.nav, self.front_min)
         if self.beh.reason:
             text += ' (%s)' % self.beh.reason
+        if self.queue.waiting:
+            text += ' next=%s' % ','.join(self.queue.waiting)
         self.status_pub.publish(String(data=text))
         if self.beh.active:
             self.send_arms()
