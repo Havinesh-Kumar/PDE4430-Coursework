@@ -46,3 +46,18 @@ def test_clear_drops_the_rest_and_start_forgets_old_results():
     assert q.next_name() is None and len(q.results) == 1
     q.start(['small_sphere'])
     assert q.results == [] and q.next_name() == 'small_sphere'
+
+
+def test_a_ball_is_held_only_while_no_other_ball_is_in_the_bay():
+    specs = {'large_sphere': {'rolls': True}, 'small_sphere': {'rolls': True},
+             'cylinder': {'rolls': False}}
+    q = DeliverQueue()
+    q.start(['cylinder', 'large_sphere', 'small_sphere'])
+    assert q.hold_allowed(specs)
+    q.record('cylinder', 'DONE', '')
+    assert q.hold_allowed(specs)                 # a cylinder does not get in the way
+    q.record('large_sphere', 'FAILED', '')
+    assert q.hold_allowed(specs)                 # a failed delivery is not in the bay
+    q.record('large_sphere', 'DONE', '')
+    assert not q.hold_allowed(specs)
+    assert q.delivered() == ['cylinder', 'large_sphere']

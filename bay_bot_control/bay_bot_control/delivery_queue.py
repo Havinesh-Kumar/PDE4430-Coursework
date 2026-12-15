@@ -51,6 +51,19 @@ class DeliverQueue:
         """Remember how one object's delivery ended."""
         self.results.append((name, state, reason))
 
+    def delivered(self):
+        """Return the names of the objects that finished with DONE."""
+        return [n for (n, s, _r) in self.results if s == 'DONE']
+
+    def hold_allowed(self, specs):
+        """Return False when a ball is already in the bay from this list.
+
+        Holding a ball against the back wall means driving into the bay. With
+        another ball already there that can squeeze it out, so later balls are
+        only left where they stopped. specs maps a name to its facts ('rolls').
+        """
+        return not any(specs[n]['rolls'] for n in self.delivered())
+
     def summary(self):
         """Return one line per finished object, for the log."""
         return '; '.join('%s %s%s' % (n, s, ' (%s)' % r if r else '')

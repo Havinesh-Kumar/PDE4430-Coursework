@@ -64,6 +64,7 @@ class BayDeliver(Node):
         self.declare_parameter('scan_timeout', 0.5)
         self.declare_parameter('rate_hz', 20.0)
         self.declare_parameter('sequence', 'large_sphere,cylinder,small_sphere')
+        self.declare_parameter('hold_every_ball', False)
 
         self.cmap = ClearanceMap.from_yaml(self.get_parameter('map_yaml').value)
         self.beh = DeliverBehaviour(self.cmap, Bay(), self.read_params())
@@ -233,7 +234,12 @@ class BayDeliver(Node):
         name = self.queue.next_name()
         if name is None:
             return False
-        self.beh.p = self.read_params()
+        params = self.read_params()
+        if not self.get_parameter('hold_every_ball').value \
+                and not self.queue.hold_allowed(OBJECTS):
+            params = dataclasses.replace(params, secure_rolling=False)
+            self.get_logger().info('a ball is already in the bay: this one is not held')
+        self.beh.p = params
         self.beh.start(name)
         self.send_arms(0.0)
         self.get_logger().info('deliver %s: searching' % name)
