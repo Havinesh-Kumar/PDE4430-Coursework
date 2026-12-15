@@ -21,7 +21,7 @@ import statistics
 from typing import List, Optional, Tuple
 
 from bay_bot_control.delivery_geometry import (
-    Bay, ClearanceMap, object_position, plan_leg, plan_secure, PlanParams, wrap)
+    Bay, ClearanceMap, object_position, Plan, plan_leg, plan_secure, PlanParams, wrap)
 
 # Per-object facts: radius (m), rolls when pushed, arm angles (rad) used while
 # driving up and while pushing. Radii match the world package.
@@ -436,7 +436,12 @@ class DeliverBehaviour:
         ys = [q[1] for q in self._samples]
         old = self._obj
         self._obj = (statistics.median(xs), statistics.median(ys))
+        if self._securing:
+            # it is in the bay (CHECK said so): a measurement inside a wall is just noise
+            self._obj = self.bay.clamp_inside(self._obj[0], self._obj[1], self.spec['radius'])
         plan = self._plan()
+        if plan.leg is None and self._securing:
+            plan = Plan(self._leg)          # keep the line already staged on
         if plan.leg is None:
             if plan.note == 'already in the bay':
                 return self._done(obs, 'already in the bay')
@@ -530,6 +535,7 @@ class DeliverBehaviour:
     def _delivered(self, obs, text):
         """Report a delivery; a rolling object is first held against the back wall."""
         if self.spec['rolls'] and self.p.secure_rolling and not self._secured:
+            self._obj = self.bay.clamp_inside(self._obj[0], self._obj[1], self.spec['radius'])
             plan = plan_secure(self._obj, self.spec['radius'], self.bay, self.cmap, self.pp)
             if plan.leg is None:
                 return self._done(obs, '%s; not held against the back wall (%s)'
@@ -592,8 +598,9 @@ class DeliverBehaviour:
                 return self._delivered(
                     obs, 'delivered: seen through the opening (range fell short), '
                     'taken as (%.2f, %.2f)' % self._obj)
+            margin_x = 0.2 if self.spec['rolls'] and self.p.secure_rolling else 0.05
             if self._leg is not None and self._leg.final and self.bay.probably_in_bay(
-                    self._obj[0], self._obj[1], r):
+                    self._obj[0], self._obj[1], r, margin_x=margin_x):
                 return self._delivered(
                     obs, 'delivered: estimated at (%.2f, %.2f), within the check tolerance'
                     % self._obj)

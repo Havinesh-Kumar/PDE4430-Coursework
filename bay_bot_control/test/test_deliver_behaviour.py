@@ -399,3 +399,40 @@ def test_short_range_in_the_check_does_not_fail_the_delivery(name):
     print(name, beh.state, beh.reason, 't=%.0f' % world.t, world.obj)
     assert beh.state == 'DONE', (beh.reason, log[-5:])
     assert Bay().in_bay(world.obj[0], world.obj[1], OBJECTS[name]['radius'])
+
+
+def test_clamp_inside_puts_an_impossible_estimate_back_in_the_bay():
+    bay = Bay()
+    x, y = bay.clamp_inside(-0.40, 2.35, 0.30)
+    assert bay.in_bay(x, y, 0.30)
+    assert bay.clamp_inside(0.0, 2.0, 0.30) == (0.0, 2.0)
+
+
+class SidewaysWorld(FakeWorld):
+    """Close to the bay the ball is seen too far to one side, as if it were inside the wall."""
+
+    def __init__(self, name, shift):
+        super().__init__(name)
+        self.shift = shift
+
+    def observe(self):
+        keep = self.obj[0]
+        if self.obj[1] > 1.65 and abs(keep) < 0.6:
+            self.obj[0] += self.shift
+        obs = super().observe()
+        self.obj[0] = keep
+        return obs
+
+
+@pytest.mark.skipif(not os.path.exists(MAP), reason='static map not found')
+@pytest.mark.parametrize('name,shift', [('large_sphere', -0.2), ('large_sphere', 0.2),
+                                        ('small_sphere', -0.2), ('small_sphere', 0.1)])
+def test_ball_seen_inside_a_wall_is_still_held(name, shift):
+    beh, world, log = run(name, world=SidewaysWorld(name, shift))
+    print(name, shift, beh.state, beh.reason, world.obj)
+    assert beh.state == 'DONE', (beh.reason, log[-5:])
+    assert 'held against the back wall' in beh.reason, beh.reason
+    world.cmd = (0.0, 0.0)
+    for _ in range(6000):
+        world.tick()
+    assert Bay().in_bay(world.obj[0], world.obj[1], OBJECTS[name]['radius'])

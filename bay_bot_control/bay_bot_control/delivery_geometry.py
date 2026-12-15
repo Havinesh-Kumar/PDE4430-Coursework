@@ -77,6 +77,17 @@ class Bay:
                 and y - r >= self.open_y - margin
                 and y + r <= self.open_y + self.inner_d + margin)
 
+    def clamp_inside(self, x, y, r):
+        """Return the nearest point where a round object of radius r lies wholly in the bay.
+
+        Used when the object is known to be in the bay but a measurement of it
+        puts it inside a wall.
+        """
+        lx = max(0.0, self.inner_w / 2 - r)
+        y_lo = self.strip_inner_y + r
+        y_hi = max(y_lo, self.open_y + self.inner_d - r)
+        return (self.cx + max(-lx, min(lx, x - self.cx)), max(y_lo, min(y_hi, y)))
+
     def through_opening(self, pose, est, r, short=0.45):
         """Return where a ball is taken to be when its range fell short at the mouth.
 
@@ -89,7 +100,7 @@ class Bay:
         both cases the point is only a starting guess (the ball is pushed to the
         back wall next). Return None when the estimate is not at the mouth.
         """
-        if est[1] - r < self.open_y - short or abs(est[0] - self.cx) > self.inner_w / 2 - r + 0.15:
+        if est[1] - r < self.open_y - short or abs(est[0] - self.cx) > self.inner_w / 2 - r + 0.25:
             return None
         half = self.inner_w / 2 - r + 0.05
         dy = est[1] - pose[1]
