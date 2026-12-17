@@ -55,7 +55,9 @@ class BayDeliver(Node):
             get_package_share_directory('bay_bot_bringup'),
             'maps', 'assessment_bay_static.yaml')
         self.declare_parameter('map_yaml', default_map)
-        defaults = Params()
+        # Holding a delivered ball against the back wall is off by default: the
+        # extra push can squeeze or roll balls out. Enable with -p secure_rolling:=true
+        defaults = Params(secure_rolling=False)
         for f in SCALAR_PARAMS:
             self.declare_parameter(f.name, getattr(defaults, f.name))
         self.declare_parameter('front_deg', 15.0)
@@ -235,7 +237,7 @@ class BayDeliver(Node):
         if name is None:
             return False
         params = self.read_params()
-        if not self.get_parameter('hold_every_ball').value \
+        if params.secure_rolling and not self.get_parameter('hold_every_ball').value \
                 and not self.queue.hold_allowed(OBJECTS):
             params = dataclasses.replace(params, secure_rolling=False)
             self.get_logger().info('a ball is already in the bay: this one is not held')
