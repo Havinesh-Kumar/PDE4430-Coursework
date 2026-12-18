@@ -1,4 +1,4 @@
-# Trial log (manual teleoperation)
+# Trial log
 
 | Date | Object | Arm preset | Mode | Outcome | Notes |
 |------|--------|-----------|------|---------|-------|
@@ -6,7 +6,7 @@
 | 12 Dec | Large sphere | cradle 0.78 | teleop | Escaped the arms when turning in place at 0.8 rad/s | Fix: fold arms to reposition, straight pushes only, slow turn rate while touching |
 | 13 Dec | Large sphere, cylinder, small sphere | cradle 0.78 / small 0.20 | teleop | bay_checker: 3/3 in bay | Evidence: images/teleop_3of3_gazebo.png and images/teleop_3of3_checker.png |
 
-TODO: repeat as clean timed runs and record corrections or repositioning moves per object.
+Follow-up: repeated as full autonomous runs with the corrections counted, see "Autonomous delivery trials" below.
 
 ## 13 Dec (later) - teleop with bay_teleop node
 
@@ -21,7 +21,7 @@ TODO: repeat as clean timed runs and record corrections or repositioning moves p
 - Problem found: a leftover Gazebo server from an earlier run registered a second
   /controller_manager, so the controller spawners died and the robot did not move.
   Fixed in scripts/run_sim.sh (kills stale processes first).
-- TODO: timed runs with correction counts for each object.
+- Follow-up: autonomous runs with correction counts are logged below.
 
 ## 13 Dec (afternoon) - perception validation
 
@@ -50,3 +50,39 @@ something is within 0.35 m in front, stop on stale lidar data, re-search when th
 
 Known limitation: the approach steers straight at the target and does not plan around pillars; a pillar in the way
 triggers the BLOCKED stop instead of a detour.
+
+## 14-15 Dec - delivery node development (bay_deliver)
+
+Results from the delivery node's own log files.
+
+| Date | Test | Result |
+|---|---|---|
+| 14 Dec 12:26 | small_sphere alone | FAILED: could not reach the staging pose |
+| 14 Dec 12:33 | small_sphere alone | FAILED: no push line, no room to stage behind the object |
+| 14 Dec 14:29 | small_sphere alone | FAILED: no push line, line passes 0.00 m from an obstacle |
+| 14 Dec 17:22-17:40 | large_sphere, small_sphere, cylinder one at a time | Each pushed, with re-pushes after CHECK |
+| 15 Dec 13:28 | first `deliver all` | All three FAILED: large_sphere not found, cylinder and small_sphere could not reach the staging pose |
+| 15 Dec 13:45 | cylinder + small_sphere | Both DONE, one re-push each |
+
+## 15-17 Dec - autonomous delivery trials (`deliver all`)
+
+Fixed layout, robot on the start pad, one `deliver all` command, no help from the operator.
+Checked with bay_checker (ground truth, testing only). A re-push is counted every time the robot's
+own CHECK found the object short of the bay and went back to push it again (`CHECK -> STAGE` in the log).
+
+| Run | Date | large_sphere | cylinder | small_sphere | Re-pushes | Notes |
+|---|---|---|---|---|---|---|
+| 1 | 15 Dec | DONE | DONE | DONE | 3 (one each) | Large sphere held against the back wall. Evidence: images/run1_three_in_bay_gazebo.png |
+| 2 | 15 Dec | DONE | DONE | DONE | 2 (large, cylinder) | Large sphere held against the back wall |
+| 3 | 16-17 Dec | - | - | - | - | No log kept |
+| 4 | 17 Dec | FAILED | stopped | stopped | 1 (large) | Large sphere entered the bay, was held against the back wall and rolled out beside the opening to (0.65, 2.62). CHECK saw it and stopped: "no push line, object is beside or behind the bay opening". Run stopped by the operator |
+| 5 | 17 Dec | DONE | DONE | DONE | 2 (large, cylinder) | Large sphere held against the back wall. Evidence: images/run5_*.png |
+| 6 | 17 Dec | DONE | DONE | DONE | 1 (cylinder) | Holding turned off (secure_rolling false). Recorded for the demo video. Cylinder first stopped at (-0.40, 1.18); re-planned and pushed in. Evidence: images/run6_*.png |
+
+Conclusions:
+- 3/3 with one command in runs 1, 2, 5 and 6.
+- Corrections went down as the code improved: 3, 2, 2, 1 re-pushes.
+- The only logged failure after 15 Dec came from holding a ball against the back wall (run 4), so holding is off by
+  default since 17 Dec. With it off, run 6 needed only one correction.
+- Run 6 took about 14 minutes of wall-clock time with Gazebo at about 45-50 % real-time in the VM.
+
